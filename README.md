@@ -100,7 +100,7 @@ Enable **Prefetch likely links** in settings to warm the browser's HTTP cache af
 it does not require Chrome's prediction APIs or additional extension permissions.
 It also works for links added after page load.
 
-Only same-origin HTTP(S) links are eligible. Query strings, current-page anchors,
+Only same-origin HTTPS links on HTTPS pages are eligible. Loading or navigating an HTTP page normally is unchanged. Query strings, current-page anchors,
 downloads, non-HTML file paths, common account/action paths, links with `ping`,
 `nofollow`, `external`, a named-frame target, or a `data-no-prefetch` ancestor are skipped.
 Ordinary new-tab links are eligible, and the new tab may reuse its actual

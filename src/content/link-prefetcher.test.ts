@@ -19,6 +19,9 @@ describe("link prefetch policy", () => {
   it("includes ordinary new-tab links", () => {
     expect(prefetchUrl(link("https://example.com/article", { target: "_blank", rel: "noopener noreferrer" }), current)).toBe("https://example.com/article");
   });
+  it("skips even otherwise eligible same-origin links on an HTTP page", () => {
+    expect(prefetchUrl(link("http://example.com/article"), "http://example.com/start")).toBeNull();
+  });
   it("normalizes article fragments", () => {
     expect(prefetchUrl(link("https://example.com/article#heading"), current)).toBe("https://example.com/article");
   });

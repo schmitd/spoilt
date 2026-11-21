@@ -2,6 +2,12 @@
 
 Spoilt uses three release gates.
 
+Browser and hydration suites that verify successful prefetch use only a synthetic
+HTTPS server bound to loopback. The disposable Chromium process trusts just the
+public test certificate's pinned key; no user/browser trust store is modified.
+The committed test-only private key is deliberately public and unsuitable for
+anything beyond this fixture. HTTP destinations remain rejected by the product.
+
 ## Unit and Component Tests
 
 ```bash

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createHttpsFixture, fixtureTlsArg } from "./helpers/https-fixture.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import net from "node:net";
@@ -21,6 +21,7 @@ const context = await chromium.launchPersistentContext("", {
   headless: true,
   chromiumSandbox: true,
   args: [
+    fixtureTlsArg,
     `--disable-extensions-except=${extensionPath}`,
     `--load-extension=${extensionPath}`,
   ],
@@ -159,7 +160,7 @@ async function verifyCanvasVision(page, port, worker, extensionId) {
   });
   const engine = await openMockNativeEngine(page.context(), extensionId);
   await page.bringToFront();
-  await page.goto(`http://127.0.0.1:${port}/canvas/source`);
+  await page.goto(`https://127.0.0.1:${port}/canvas/source`);
   await page.waitForSelector(".spoilt-image-shell #vision-canvas", { state: "attached" });
   const inputs = await engine.evaluate(() => globalThis.__modelImageInputs);
   assert.equal(inputs.length, 1, "Canvas did not reach the native extension document exactly once");
@@ -193,7 +194,7 @@ async function verifyPreparedKeywords(page, port, worker, newTab = false) {
     };
     requestAnimationFrame(check);
   });
-  await page.goto(`http://127.0.0.1:${port}/keyword/source`);
+  await page.goto(`https://127.0.0.1:${port}/keyword/source`);
   await page.waitForTimeout(500);
   const link = page.locator(newTab ? "#target-new" : "#target");
   await link.hover();
@@ -204,7 +205,7 @@ async function verifyPreparedKeywords(page, port, worker, newTab = false) {
   const opened = newTab ? page.context().waitForEvent("page") : null;
   await link.click();
   const destination = opened ? await opened : page;
-  await destination.waitForURL(`http://127.0.0.1:${port}/keyword/target`);
+  await destination.waitForURL(`https://127.0.0.1:${port}/keyword/target`);
   await destination.waitForSelector("article h1 .spoilt-redacted-text");
   await destination.waitForSelector("picture img", { state: "attached" });
   await destination.waitForTimeout(200);
@@ -256,7 +257,7 @@ async function verifyPreparedAnalysis(page, port, worker, extensionId) {
   });
   const engine = await openMockNativeEngine(page.context(), extensionId, { rule: "Story events" });
   await page.bringToFront();
-  await page.goto(`http://127.0.0.1:${port}/prepared/source`);
+  await page.goto(`https://127.0.0.1:${port}/prepared/source`);
   await worker.evaluate(async () => {
     const data = await chrome.storage.sync.get("spoilt.settings");
     await chrome.storage.sync.set({ "spoilt.settings": { ...data["spoilt.settings"], prefetchLinks: true, useLocalAI: true } });
@@ -282,7 +283,7 @@ async function verifyPreparedAnalysis(page, port, worker, extensionId) {
   // Remove the inference host before navigation: the destination must use cache.
   await engine.close();
   await page.locator("#target").click();
-  await page.waitForURL(`http://127.0.0.1:${port}/prepared/target`);
+  await page.waitForURL(`https://127.0.0.1:${port}/prepared/target`);
   await page.waitForSelector("h1 .spoilt-redacted-text");
   await page.waitForSelector(".spoilt-image-shell img", { state: "attached" });
   await page.waitForTimeout(200);
@@ -304,7 +305,7 @@ async function verifyLinkPrefetch(page, port, worker) {
     } });
   }, { enabled, protection });
   await setPrefetch(false);
-  await page.goto(`http://127.0.0.1:${port}/prefetch/source`);
+  await page.goto(`https://127.0.0.1:${port}/prefetch/source`);
   await page.waitForTimeout(300);
   await page.locator("#article").hover();
   await page.waitForTimeout(250);
@@ -342,7 +343,7 @@ async function verifyLinkPrefetch(page, port, worker) {
   await page.waitForTimeout(250);
   assert.equal(prefetchRequests.get("/prefetch/disabled") || 0, 0, "Disabling protection stops prefetch");
   await page.locator("#article").click();
-  await page.waitForURL(`http://127.0.0.1:${port}/prefetch/article`);
+  await page.waitForURL(`https://127.0.0.1:${port}/prefetch/article`);
   assert.equal(await page.locator("h1").textContent(), "Prefetched article");
   assert.equal(prefetchRequests.get("/prefetch/article"), 1, "Navigation must reuse cached HTML without a second server request");
   await setPrefetch(true);
@@ -378,7 +379,7 @@ async function verifyRecoverableModelFailure(page, fixturePort, worker, extensio
 
   let engine = await openMockNativeEngine(page.context(), extensionId, { failCreate: true });
   await page.bringToFront();
-  await page.goto(`http://127.0.0.1:${fixturePort}/tests/test-page.html`);
+  await page.goto(`https://127.0.0.1:${fixturePort}/tests/test-page.html`);
 
   await worker.evaluate(async () => {
     const result = await chrome.storage.sync.get("spoilt.settings");
@@ -510,7 +511,7 @@ async function verifyPopup(page, extensionId) {
 
 async function verifyContentScript(page, fixturePort, worker) {
   const errors = collectErrors(page);
-  await page.goto(`http://127.0.0.1:${fixturePort}/tests/test-page.html`);
+  await page.goto(`https://127.0.0.1:${fixturePort}/tests/test-page.html`);
   try {
     await waitForPage(page, () => document.querySelectorAll(".spoilt-redacted-text").length >= 2, 10_000);
   } catch (error) {
@@ -606,7 +607,7 @@ function withTimeout(promise, timeout, message) {
 }
 
 function createFixtureServer(basePath) {
-  return createServer(async (request, response) => {
+  return createHttpsFixture(async (request, response) => {
     try {
       const pathname = new URL(request.url || "/", "http://localhost").pathname;
       if (pathname === "/canvas/source") {
@@ -629,7 +630,7 @@ function createFixtureServer(basePath) {
         response.setHeader("Cache-Control", "private, max-age=600");
         response.end(pathname === "/keyword/source"
           ? '<!doctype html><a id="target" href="/keyword/target">Article</a><a id="target-new" href="/keyword/target" target="_blank" rel="noopener noreferrer">Open article in a new tab</a>'
-          : `<!doctype html><nav>${Array.from({length: 100}, (_, i) => `<a>Menu entry ${i}</a>`).join("")}</nav><article><h1>exampleterm article headline</h1><picture><source srcset="http://localhost:${fixturePort}/keyword/topic-image.png?width=800 800w"><img src="http://localhost:${fixturePort}/keyword/topic-image.png?width=640" alt="exampleterm photo" width="64" height="64"></picture></article><div id="noise"></div>`);
+          : `<!doctype html><nav>${Array.from({length: 100}, (_, i) => `<a>Menu entry ${i}</a>`).join("")}</nav><article><h1>exampleterm article headline</h1><picture><source srcset="https://localhost:${fixturePort}/keyword/topic-image.png?width=800 800w"><img src="https://localhost:${fixturePort}/keyword/topic-image.png?width=640" alt="exampleterm photo" width="64" height="64"></picture></article><div id="noise"></div>`);
         return;
       }
       if (pathname === "/prepared/image.png") {

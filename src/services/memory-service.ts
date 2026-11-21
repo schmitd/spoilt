@@ -89,8 +89,9 @@ export async function clearMemory(): Promise<void> {
 
 export async function fetchImageDataUrl(url: string): Promise<{ dataUrl: string; contentType: string; bytes: number }> {
   if (/^data:/i.test(url)) return { dataUrl: url, contentType: parseDataUrlType(url), bytes: Math.ceil(url.length * .75) };
-  if (!/^https?:\/\//i.test(url)) throw new Error("Unsupported image address.");
-  const response = await fetchWithTimeout(url, { credentials: "omit", cache: "force-cache" });
+  const source = new URL(url);
+  if (source.protocol !== "https:" || source.username || source.password) throw new Error("Remote images require HTTPS without embedded credentials.");
+  const response = await fetchWithTimeout(source.href, { credentials: "omit", cache: "force-cache", redirect: "error", referrerPolicy: "no-referrer" });
   if (!response.ok) throw new Error(`Image request returned ${response.status}.`);
   const contentType = response.headers.get("content-type") || "image/png";
   if (!contentType.startsWith("image/")) throw new Error("The address did not return an image.");

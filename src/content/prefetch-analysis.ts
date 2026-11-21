@@ -118,6 +118,8 @@ export async function precomputePage(url: string, html: string, settings: Settin
 }
 
 async function collectPrefetchedImages(html: string, pageUrl: string, signal: AbortSignal): Promise<Array<{ candidate: { element: Element; metadataText: string }; blob: Blob }>> {
+  const origin = new URL(pageUrl);
+  if (origin.protocol !== "https:") return [];
   const template = document.createElement("template");
   template.innerHTML = html;
   const inputs: Array<{ candidate: { element: Element; metadataText: string }; blob: Blob }> = [];
@@ -130,7 +132,7 @@ async function collectPrefetchedImages(html: string, pageUrl: string, signal: Ab
     if (image.hasAttribute("srcset") || image.closest('picture,[hidden],[aria-hidden="true"]')) continue;
     let source: URL;
     try { source = new URL(image.getAttribute("src") || "", pageUrl); } catch { continue; }
-    if (source.origin !== new URL(pageUrl).origin || source.search || !/^https?:$/.test(source.protocol) || seen.has(source.href)) continue;
+    if (source.protocol !== "https:" || source.origin !== origin.origin || source.username || source.password || source.search || seen.has(source.href)) continue;
     seen.add(source.href);
     attempts += 1;
     try {

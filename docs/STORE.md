@@ -32,8 +32,9 @@ matching remain available when native analysis is unavailable.
 
 Public-news lookups are paused in this release, including for existing profiles.
 Spoilt does not send your boundary descriptions or keywords to Google News.
-Optional link prefetching is off by default; enabling it can request a linked page
-before you click.
+Optional link prefetching is off by default; enabling it can request an eligible
+same-origin HTTPS page before you click. Extension-initiated remote image
+retrieval uses HTTPS only and does not follow redirects.
 
 Spoilt has no developer-operated backend and does not sell user data. Page
 analysis stays in the browser. Chrome may sync boundary settings through your

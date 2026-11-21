@@ -17,7 +17,7 @@ export function prefetchUrl(anchor: HTMLAnchorElement, current: string): string 
   try {
     const url = new URL(anchor.href);
     const page = new URL(current);
-    if (!/^https?:$/.test(url.protocol) || url.origin !== page.origin
+    if (page.protocol !== "https:" || url.protocol !== "https:" || url.origin !== page.origin
       || url.username || url.password || url.search || ACTION_PATH.test(decodeURIComponent(url.pathname))
       || FILE_PATH.test(url.pathname)) return null;
     url.hash = "";

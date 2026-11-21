@@ -12,7 +12,7 @@ Spoilt is designed to process browsed content locally.
 
 Spoilt reads visible page text and image metadata so it can apply the boundaries configured by the user. This content is processed inside the browser. When Chrome's on-device Prompt API is available, semantic analysis also remains on the device.
 
-For image analysis, Spoilt may fetch the selected image into the extension process. These image GETs omit credentials, but the image host receives the URL and ordinary request metadata such as the connection IP. The image is passed only to Chrome's on-device model and is not uploaded by Spoilt.
+For image analysis, Spoilt may fetch the selected image into the extension process. These extension-initiated image GETs use HTTPS only and refuse redirects. They omit credentials and referrers, but the image host receives the URL and ordinary request metadata such as the connection IP. Already-loaded eligible image data may be examined without a new remote retrieval. The image is passed only to Chrome's on-device model and is not uploaded by Spoilt.
 
 Native analysis runs in Spoilt's compact extension window, which must remain open while browsing and may be minimized after successful setup if you choose. Closing it stops future native checks; keyword and description matching remain active. Ordinary scans use only models Chrome reports as already available. Model preparation requires an explicit button click after a download disclosure; Chrome may download several gigabytes. Classification inputs stay in memory during bounded requests. Each operation uses a disposable session or independent clone, destroyed after completion or cancellation. A pristine baseline for text and another for images may retain fixed instructions, boundaries and recent public context until 60 seconds of idle time, configuration changes or window closure; baselines never receive browsed page inputs or replies. An operational retry nonce contains no page content or URLs. Existing positive-decision retention is described below.
 
@@ -39,8 +39,9 @@ Uninstalling the extension removes Chrome local storage. Chrome sync data is man
 ## Optional Link Prefetching
 
 **Prefetch likely links** is off by default. When enabled, hovering or focusing an
-eligible same-origin link sends a GET request before you click, including normal
-site cookies. This can reveal interest in a page to that site, consume extra data,
+eligible same-origin HTTPS link sends a GET request before you click, including
+normal site cookies. Spoilt does not prefetch on HTTP pages, follow prefetch
+redirects, or change where your own clicks navigate. This can reveal interest in a page to that site, consume extra data,
 and register a page view. Common action URLs are excluded, but a site can attach
 side effects to any GET URL; these cannot be detected reliably from a link alone.
 Fetched HTML is read without executing it and may enter Chrome's normal HTTP cache,
