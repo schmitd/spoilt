@@ -554,6 +554,21 @@ async function verifyPopupScan(context, extensionId, worker) {
   await waitFor(() => scan.isEnabled(), 5000, "Resume scan did not finish");
   assert.equal(await popup.getByRole("alert").count(), 0);
 
+  // Independent links can share a feed wrapper after client-side navigation.
+  await fixture.evaluate(() => {
+    history.pushState({}, "", "/keyword/feed");
+    document.body.innerHTML = '<div><a id="story" href="/one">Open <em>article</em> now</a><a id="safe" href="/two">Garden supplies</a></div>';
+  });
+  const story = fixture.locator("#story .spoilt-redacted-text");
+  const safe = fixture.locator("#safe .spoilt-redacted-text");
+  await waitFor(async () => await story.count() === 3, 5000, "Split headline was not fully concealed");
+  assert.equal(await safe.count(), 0, "An unrelated link inherited a sibling's mask");
+  await click(toggle);
+  await waitFor(async () => await story.count() === 0, 5000, "Pausing left headline fragments hidden");
+  await click(toggle);
+  await waitFor(async () => await story.count() === 3, 5000, "Resuming lost the split headline");
+  assert.equal(await safe.count(), 0, "Resuming masked an unrelated link");
+
   await fixture.goto("about:blank");
   await click(scan);
   await popup.getByRole("alert").waitFor({ timeout: 5000 });

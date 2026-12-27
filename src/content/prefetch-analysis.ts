@@ -238,7 +238,7 @@ export class PreparedTextApplier {
       if (this.#enqueue(roots)) this.#drain();
     });
     this.#observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ["src", "srcset", "data-src", "data-srcset", "alt", "title", "poster", "hidden", "aria-hidden", "contenteditable", "class", "style"] });
+      attributeFilter: ["src", "srcset", "data-src", "data-srcset", "alt", "title", "poster", "hidden", "aria-hidden", "contenteditable", "role", "class", "style"] });
     this.apply();
   }
 
@@ -407,11 +407,17 @@ export class PreparedTextApplier {
     const nodes: Text[] = [];
     let visited = 0;
     let characters = 0;
+    let links = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       // Our wrappers must not make the same inline group exceed its original
       // structural budget and repeatedly restore/reapply itself.
       if (!(node instanceof Element && node.classList.contains(MASKED_TEXT_CLASS)) && ++visited > MAX_INLINE_NODES) return null;
-      if (node instanceof Element && node.matches(EXCLUDED_INLINE_CONTENT)) return null;
+      if (node instanceof Element) {
+        if (node.matches(EXCLUDED_INLINE_CONTENT)) return null;
+        // A headline can contain inline formatting or a link. With multiple links,
+        // let traversal check each headline separately instead of masking the feed.
+        if ((node.localName === "a" || node.getAttribute("role") === "link") && ++links > 1) return null;
+      }
       if (node.nodeType === Node.TEXT_NODE) {
         characters += (node as Text).data.length;
         if (characters > 8000) return null;
