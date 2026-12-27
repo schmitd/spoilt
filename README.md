@@ -9,10 +9,9 @@ Spoilt is a privacy-first Chrome extension for creating healthy boundaries aroun
 - **Useful without AI:** keyword and rule-description matching always work.
 - **Progressive enhancement:** Chrome's on-device Prompt API improves semantic text and image matching when available.
 
-Boundary names are display labels. Matching uses only the configured description,
-explicit keywords, and recent knowledge derived from those criteria. Renaming a
-boundary updates its displayed label without changing existing decisions or
-repeating AI classification. A name with no criteria does not conceal content.
+Boundary names are display labels. Matching uses only the configured description
+and explicit keywords. Renaming a boundary updates its displayed label
+without changing existing decisions or repeating AI classification. A name with no criteria does not conceal content.
 
 ## Architecture
 
@@ -75,7 +74,7 @@ WXT writes the Chrome package under `.output/`.
 
 ## Privacy
 
-Settings are stored in `chrome.storage.sync`. Operational status and recent spoiler knowledge are stored in `chrome.storage.local`.
+Settings are stored in `chrome.storage.sync`. Chrome local storage holds operational status and may contain unused news references from earlier versions.
 
 Public-news lookups are paused in this release, including for previously installed profiles. Spoilt does not send your boundary descriptions or keywords to Google News.
 
@@ -110,8 +109,8 @@ and a 1 MB response-body read limit. Hidden pages, offline mode, Save-Data, and
 reported 2G/3G connections suppress work. Disabling protection or prefetching aborts
 pending work. Redirects are not followed and fetched HTML is never executed.
 
-Spoilt checks up to 700 static text fragments against your keywords, rule
-descriptions, and recent knowledge before navigation, prioritizing article content.
+Spoilt checks up to 700 static text fragments against your keywords and rule
+descriptions before navigation, prioritizing article content.
 When on-device analysis is enabled and available, it also analyzes up to 72
 remaining text fragments and three ordinary same-origin images. Direct matches are
 saved immediately, and semantic matches are saved after each model batch.
@@ -121,7 +120,7 @@ seconds and are scheduled for removal. On navigation, matching text and image
 URLs are concealed as the document is constructed. The extension
 briefly covers the page while it checks for prepared decisions, with a 500 ms
 fail-open timeout to avoid leaving pages blank. It discards decisions if the
-boundaries or recent knowledge changed. Image metadata is checked locally even
+boundary criteria changed. Image metadata is checked locally even
 for CDN and responsive images. Pixel analysis still excludes `srcset`, cross-origin
 URLs, query strings, and `no-store` responses. Images that load after the initial
 scan are checked again when they finish loading.
@@ -146,8 +145,8 @@ conceal a different snapshot or a different route.
 Live positive decisions are kept in memory for the current page and in trusted
 Chrome session storage for up to 60 seconds for a reload of that exact URL in the
 same tab. The URL includes its query and hash. The cache holds at most 700 text
-decisions and 300 image-source decisions per tab, and is invalidated by boundary,
-analysis-mode, or recent-knowledge changes. SPA route changes discard the active
+decisions and 300 image-source decisions per tab, and is invalidated by boundary or
+analysis-mode changes. SPA route changes discard the active
 decisions. Live reuse does not enable link prefetching or make network requests.
 
 The initial page cover has a 500 ms deadline. If startup is still pending, the page
