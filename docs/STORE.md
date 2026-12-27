@@ -104,8 +104,8 @@ extension. Device/profile eligibility still applies to Chrome's model.
 
 ## Submission and publication evidence
 
-- Run `npm run test:release` and record the final source commit, ZIP hash, 340
-  unit/component tests (or the current total), manifest test, browser suites and
+- Run `npm run test:release` and record the final source commit, ZIP hash, the
+  current unit/component test count, manifest test, browser suites and
   audit result. Run the separate native acceptance where available.
 - Provide the 128px PNG icon and 1–5 accurate 1280x800 screenshots of the final
   build. Promotional tiles are optional. Never use private browsing screenshots.
@@ -122,8 +122,9 @@ extension. Device/profile eligibility still applies to Chrome's model.
   release gate if the dashboard already contains this version.
 - Enter only publisher-approved contact details and its declared Trader or
   Non-Trader status. Do not infer that declaration from its name or free pricing.
-- Review the listing, data practices and distribution. Submit the exact verified
-  ZIP only after acceptance and account requirements are satisfied. Record the
+- Review the listing, data practices and distribution. Keep automatic publication off
+  for review-only submission. Submit the exact verified ZIP only after acceptance
+  and account requirements are satisfied. Record the
   item ID, uploaded version/hash, submission status and review receipt.
 - Submission for review and public release are separate states. Verify the live
   item URL and published version before reporting it as launched.

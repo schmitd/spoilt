@@ -66,6 +66,9 @@ try {
   console.log("verify canvas vision pixels through the native bridge");
   await verifyCanvasVision(await context.newPage(), fixturePort, worker, extensionId);
 
+  console.log("verify popup scan, pause, resume, unsupported tab and legacy news setting");
+  await verifyPopupScan(context, extensionId, worker);
+
   console.log(`extension-smoke.mjs passed (${extensionId})`);
   console.log(`screenshots: ${artifactDir}`);
 } finally {
@@ -507,6 +510,56 @@ async function verifyPopup(page, extensionId) {
   await capture(page, resolve(artifactDir, "popup.png"));
   assert.deepEqual(errors, []);
   await page.close();
+}
+
+// Keep the fixture active while exercising the packaged popup document. This
+// uses real tabs.query/sendMessage without simulating a toolbar permission grant.
+async function verifyPopupScan(context, extensionId, worker) {
+  await worker.evaluate(async () => {
+    await chrome.alarms.create("spoilt.memory.refresh", { delayInMinutes: 60 });
+    await chrome.storage.sync.set({ "spoilt.settings": {
+      enabled: true, useLocalAI: false, scanImages: false, memoryEnabled: true,
+      rules: [{ id: "manual", name: "Article", keywords: ["Open article"], description: "", enabled: true }],
+    } });
+    await chrome.storage.local.remove("spoilt.status");
+  });
+  await waitFor(() => worker.evaluate(async () => !await chrome.alarms.get("spoilt.memory.refresh")),
+    5000, "Legacy news refresh alarm is still scheduled");
+
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.getByRole("heading", { name: "Protection is active" }).waitFor();
+  assert.equal(await popup.getByText("Update recent knowledge").count(), 0);
+  const fixture = await context.newPage();
+  await fixture.goto(`https://127.0.0.1:${fixturePort}/keyword/source`);
+  await fixture.bringToFront();
+  const mask = fixture.locator("#target-new .spoilt-redacted-text");
+  await mask.waitFor();
+  assert.equal(await fixture.locator("#target .spoilt-redacted-text").count(), 0, "Label alone concealed safe text");
+
+  // A Playwright pointer click would activate the popup's own tab.
+  const scan = popup.getByRole("button", { name: "Check this page" });
+  const toggle = popup.getByRole("checkbox");
+  const click = async control => {
+    await waitFor(() => control.isEnabled(), 5000, "Popup stayed busy");
+    await control.evaluate(element => element.click());
+  };
+  await click(scan);
+  await popup.getByRole("heading", { name: "1 item concealed on this page" }).waitFor({ timeout: 5000 });
+  assert.equal(await popup.getByRole("alert").count(), 0);
+  await click(toggle);
+  await mask.waitFor({ state: "detached", timeout: 5000 });
+  await click(toggle);
+  await mask.waitFor({ timeout: 5000 });
+  await waitFor(() => scan.isEnabled(), 5000, "Resume scan did not finish");
+  assert.equal(await popup.getByRole("alert").count(), 0);
+
+  await fixture.goto("about:blank");
+  await click(scan);
+  await popup.getByRole("alert").waitFor({ timeout: 5000 });
+  assert(await scan.isEnabled(), "Missing content script left the popup disabled");
+  await fixture.close();
+  await popup.close();
 }
 
 async function verifyContentScript(page, fixturePort, worker) {
