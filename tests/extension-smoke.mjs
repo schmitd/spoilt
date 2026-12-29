@@ -4,6 +4,7 @@ import { createHttpsFixture, fixtureTlsArg } from "./helpers/https-fixture.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import net from "node:net";
+import sharp from "sharp";
 import { chromium } from "@playwright/test";
 import { openMockNativeEngine } from "./helpers/mock-native-engine.mjs";
 
@@ -71,6 +72,9 @@ try {
 
   console.log("verify plot keyword precision in a changing feed");
   await verifyPlotKeywords(context, worker);
+
+  console.log("verify rendered text masks with inherited fill, stroke and forced colors");
+  await verifyTextPaint(context, worker);
 
   console.log(`extension-smoke.mjs passed (${extensionId})`);
   console.log(`screenshots: ${artifactDir}`);
@@ -600,6 +604,44 @@ async function verifyPlotKeywords(context, worker) {
   await page.locator('a[href="/list"]').evaluate(a => { a.textContent = "Trending: alternate endings"; });
   await page.locator('a[href="/list"] .spoilt-redacted-text').waitFor({ timeout: 5000 });
   assert.equal(await masks.count(), 4, "The updated feed lost a match or concealed unrelated text");
+  await page.close();
+}
+
+// A transparent computed color alone does not prove that the browser hid the
+// glyphs. Compare the interior contrast with a readable control on this page.
+async function interiorContrast(locator) {
+  const image = sharp(await locator.screenshot());
+  const { width, height } = await image.metadata();
+  const pixels = await image.extract({ left: 5, top: 5, width: width - 10, height: height - 10 })
+    .removeAlpha().greyscale().raw().toBuffer();
+  return Math.max(...pixels) - Math.min(...pixels);
+}
+
+async function verifyTextPaint(context, worker) {
+  const page = await context.newPage();
+  await page.goto(`https://127.0.0.1:${fixturePort}/keyword/source`);
+  await page.evaluate(() => {
+    document.body.innerHTML = `<main style="font:24px monospace">
+      <p><span id="safe">Film studies</span></p>
+      <p id="plot">Alternate endings</p>
+    </main>`;
+  });
+  for (const style of ["whiteout", "marker"]) {
+    await worker.evaluate(redactionStyle => chrome.storage.sync.set({
+      "spoilt.settings": { enabled: true, useLocalAI: false, scanImages: false, redactionStyle },
+    }), style);
+    const mask = page.locator(`#plot .spoilt-redacted-text[data-spoilt-style="${style}"]`);
+    await mask.waitFor({ timeout: 5000 });
+    await page.locator("#plot").evaluate((p, ink) => {
+      p.style.webkitTextFillColor = ink;
+      p.style.webkitTextStroke = `1px ${ink}`;
+    }, style === "whiteout" ? "black" : "white");
+    for (const forcedColors of ["none", "active"]) {
+      await page.emulateMedia({ forcedColors });
+      assert(await interiorContrast(page.locator("#safe")) > 100, "Safe text lost contrast");
+      assert(await interiorContrast(mask) < 50, `${style} exposed letters with forced colors ${forcedColors}`);
+    }
+  }
   await page.close();
 }
 
