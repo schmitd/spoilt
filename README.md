@@ -13,6 +13,11 @@ Boundary names are display labels. Matching uses only the configured description
 and explicit keywords. Renaming a boundary updates its displayed label
 without changing existing decisions or repeating AI classification. A name with no criteria does not conceal content.
 
+The starter Plot spoilers boundary checks “dies”, “ending”, “killed” and “leak”
+as English words, including “endings”, “leaks”, “leaked” and “leaking”.
+This keeps ordinary headlines like “Trending film studies” readable.
+Custom boundaries keep substring matching.
+
 ## Architecture
 
 Spoilt uses:
