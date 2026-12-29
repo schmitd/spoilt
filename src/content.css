@@ -26,6 +26,9 @@ html[data-spoilt-preparing] {
   box-decoration-break: clone !important;
   -webkit-box-decoration-break: clone !important;
   color: transparent !important;
+  /* A page can paint glyphs independently of color, even by inheritance. */
+  -webkit-text-fill-color: transparent !important;
+  -webkit-text-stroke: 0 transparent !important;
   cursor: help !important;
   padding: 0 .14em !important;
   text-shadow: none !important;
@@ -49,6 +52,18 @@ html[data-spoilt-preparing] {
   border: 1px solid oklch(87% .025 90) !important;
   border-radius: .12em !important;
   box-shadow: 0 1px 2px oklch(27% .025 285 / .16) !important;
+}
+
+@media (forced-colors: active) {
+  /* Keep the user's palette everywhere. Only the mask must suppress the
+     browser's automatic foreground repaint, which would reveal the text. */
+  .spoilt-redacted-text[data-spoilt-style] {
+    forced-color-adjust: none !important;
+    background: CanvasText !important;
+    border-color: CanvasText !important;
+    outline-color: CanvasText !important;
+    box-shadow: none !important;
+  }
 }
 
 .spoilt-redacted-text::selection {
