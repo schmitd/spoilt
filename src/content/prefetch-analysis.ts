@@ -21,7 +21,7 @@ const MAX_INLINE_NODES = 64;
 interface ApplyJob { root: Node; nodes: Generator<Node> }
 
 export function analysisSignature(settings: Settings, memory: SpoilerMemory): string {
-  return JSON.stringify({ criteriaVersion: 2, rules: criteriaSettings(settings).rules, strictness: settings.strictness,
+  return JSON.stringify({ criteriaVersion: 3, rules: criteriaSettings(settings).rules, strictness: settings.strictness,
     memory: matchingMemorySignature(memory, settings.rules), enabled: settings.enabled, text: settings.scanText, images: settings.scanImages,
     ai: settings.useLocalAI, vision: settings.useVision });
 }

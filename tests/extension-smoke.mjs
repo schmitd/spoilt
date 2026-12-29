@@ -69,6 +69,9 @@ try {
   console.log("verify popup scan, pause, resume, unsupported tab and legacy news setting");
   await verifyPopupScan(context, extensionId, worker);
 
+  console.log("verify plot keyword precision in a changing feed");
+  await verifyPlotKeywords(context, worker);
+
   console.log(`extension-smoke.mjs passed (${extensionId})`);
   console.log(`screenshots: ${artifactDir}`);
 } finally {
@@ -575,6 +578,29 @@ async function verifyPopupScan(context, extensionId, worker) {
   assert(await scan.isEnabled(), "Missing content script left the popup disabled");
   await fixture.close();
   await popup.close();
+}
+
+async function verifyPlotKeywords(context, worker) {
+  await worker.evaluate(() => chrome.storage.sync.set({
+    "spoilt.settings": { enabled: true, useLocalAI: false, scanImages: false },
+  }));
+  const page = await context.newPage();
+  await page.goto(`https://127.0.0.1:${fixturePort}/keyword/source`);
+  await page.evaluate(() => {
+    history.pushState({}, "", "/keyword/film");
+    document.body.innerHTML = `<div>
+      <a href="/course">Film studies</a><a href="/list">Trending comedies</a>
+      <a href="/crew">Skilled editors</a><a href="/season">A bleak winter</a>
+      <a href="/plot">Who <em>dies</em> in the final act?</a></div>`;
+  });
+  const masks = page.locator("a .spoilt-redacted-text");
+  await waitFor(async () => await page.locator('a[href="/plot"] .spoilt-redacted-text').count() === 3,
+    5000, "The split plot headline was not fully concealed");
+  assert.equal(await masks.count(), 3, "An ordinary headline inherited a plot mask");
+  await page.locator('a[href="/list"]').evaluate(a => { a.textContent = "Trending: alternate endings"; });
+  await page.locator('a[href="/list"] .spoilt-redacted-text').waitFor({ timeout: 5000 });
+  assert.equal(await masks.count(), 4, "The updated feed lost a match or concealed unrelated text");
+  await page.close();
 }
 
 async function verifyContentScript(page, fixturePort, worker) {
