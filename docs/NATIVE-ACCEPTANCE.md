@@ -34,13 +34,19 @@ screenshots of unrelated pages out of the report.
 ## Production semantic acceptance
 
 `node tests/native-ai-smoke.mjs --preflight-only` checks the fixtures with the
-actual direct matchers, without launching Chrome or probing a model.
+actual direct matchers and checks the planned native launch arguments. It does
+not launch Chrome or probe a model.
 
 `npm run test:native` runs a separate native acceptance in a fresh temporary
-Chromium profile. It does not copy the user's profile or request model preparation.
-Its result belongs to that profile; it does not prove the installed normal
-profile is working. If the model is missing or not already available, report the
-blocker rather than downloading it or substituting mocked model output.
+Chromium profile. This runner restores Chrome defaults for background networking,
+component background pages, component updates and OptimizationHints. It checks
+the actual switches before probing. For Puppeteer, filter the same suppressors
+from its own default arguments, including OptimizationHints within the grouped
+disabled features. Keep unrelated defaults and the browser sandbox. A build
+without Chrome model services cannot qualify the feature. The runner does
+not copy the user's profile or request model preparation. Results apply only
+to the isolated profile. If the model is missing or not already available,
+report the blocker and stop.
 
 The production-route check must establish all of the following:
 
@@ -74,3 +80,13 @@ References:
 [model management](https://developer.chrome.com/docs/ai/understand-built-in-model-management),
 [session management](https://developer.chrome.com/docs/ai/session-management),
 [extension debugging](https://developer.chrome.com/docs/extensions/get-started/tutorial/debug).
+
+## First-install recovery
+
+Only a deliberate Prepare click may request a download. Progress extends the
+two-minute wait for new progress, up to ten minutes overall. A created session
+has a separate one-minute verification limit. The window does not poll. After a
+stall, check download status or return to the window. An available model can
+resume normal page checks. Only a successful local prompt establishes readiness
+and permits optional minimization. Do not repeat Prepare to test a retained
+download. Run a new installation test only with separate download approval.
