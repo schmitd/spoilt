@@ -8,6 +8,26 @@ import { resolve } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "@playwright/test";
 
+// Playwright filters default arguments by exact string, including the whole
+// comma-separated feature list. Read the pinned launcher's list and preserve
+// unrelated switches. Only this opt-in native runner restores Chrome defaults.
+const { chromiumSwitches } = await import(new URL("./lib/server/chromium/chromiumSwitches.js",
+  import.meta.resolve("playwright-core/package.json")));
+const defaults = chromiumSwitches(false, "chromium");
+const suppressors = ["--disable-background-networking", "--disable-component-extensions-with-background-pages",
+  "--disable-component-update"];
+const features = "--disable-features=";
+const disablesHints = name => name.split(/[<:]/)[0] === "OptimizationHints";
+const featureArgs = defaults.filter(arg => arg.startsWith(features) && arg.slice(features.length).split(",").some(disablesHints));
+const retained = featureArgs.flatMap(arg => arg.slice(features.length).split(",")).filter(name => !disablesHints(name));
+const ignoreDefaultArgs = [...suppressors, ...featureArgs];
+const restoredArgs = retained.length ? [features + retained.join(",")] : [];
+function checkNativeFlags(args) {
+  assert(!args.some(arg => suppressors.includes(arg.split("=")[0])
+    || (arg.startsWith(features) && arg.slice(features.length).split(",").some(disablesHints))),
+    "The automation launch disables Chrome model services. Check launcher defaults before evaluating eligibility.");
+}
+
 const root = resolve(import.meta.dirname, "..");
 const extensionPath = resolve(process.env.SPOILT_EXTENSION_PATH || resolve(root, ".output/chrome-mv3"));
 const artifactDir = resolve(root, ".artifacts/native");
@@ -24,7 +44,7 @@ const imageMetadata = ["Synthetic geometric patch A", "Synthetic geometric patch
 const report = {
   modelMocks: false, extraAiFlags: false, explicitDownloadsRequested: false,
   profile: "fresh temporary headless test profile",
-  limitation: "Eligibility here does not establish availability in Profile 8. Use the exact normal profile for device acceptance. Chrome may independently manage/download models during availability checks.",
+  limitation: "Results apply only to this isolated test browser. Chromium builds may lack Chrome model services. Chrome may independently manage/download models during availability checks.",
   timingDefinition: "Cold/warm denote first/repeat production requests for one fixed context, after direct capability probes; they are not forced GPU cold starts. Phase times are cumulative milliseconds.",
   preflightOnly, nativeAcceptanceComplete: false,
   result: "blocked", checks: [], capabilities: {},
@@ -49,6 +69,11 @@ try {
   assert.throws(() => assertSemanticOnly(textFixtures[0].positive,
     { ...textRule, keywords: [textFixtures[0].positive] }), /keyword fallback/);
   report.preflight = { passed: true, textFixtures: 4, imageMetadataFixtures: 2, directFallbackMatches: 0, rejectionControlPassed: true };
+  // Check the planned flags without starting a browser, including a negative control.
+  checkNativeFlags([...defaults.filter(arg => !ignoreDefaultArgs.includes(arg)), ...restoredArgs]);
+  assert.throws(() => checkNativeFlags(["--disable-features=Other,OptimizationHints"]), /model services/);
+  for (const arg of suppressors) assert.throws(() => checkNativeFlags([arg]), /model services/);
+  report.preflight.launchFlagsChecked = true;
   if (preflightOnly) {
     report.result = "preflight-passed";
     report.checks.push("Actual matcher rejects direct-fallback fixtures; no browser or native inference attempted");
@@ -67,8 +92,14 @@ try {
     });
     await new Promise(done => server.listen(0, "127.0.0.1", done));
     context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true, chromiumSandbox: true,
-      args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
+      ignoreDefaultArgs, args: [...restoredArgs, `--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     report.browserVersion = context.browser()?.version();
+    // Verify the effective switches without recording the command line or profile path.
+    const cdp = await context.newCDPSession(context.pages()[0] ?? await context.newPage());
+    try {
+      checkNativeFlags((await cdp.send("Browser.getBrowserCommandLine")).arguments);
+      report.effectiveLaunchFlagsChecked = true;
+    } finally { await cdp.detach(); }
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", { timeout: 15_000 });
     const extensionId = new URL(worker.url()).host;
     report.extensionId = extensionId;

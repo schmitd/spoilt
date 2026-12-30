@@ -323,6 +323,7 @@ export async function promptImageInput(element: Element): Promise<Element | Blob
   if (!source) return image;
   if (/^data:/i.test(source)) return fetch(source).then((response) => response.blob());
   if (/^blob:/i.test(source) || isSameOrigin(source)) return image;
+  if (!/^https:\/\//i.test(source)) return null;
   try {
     const response = await browser.runtime.sendMessage({ scope: "spoilt", type: "fetchImageDataUrl", url: source }) as {
       ok?: boolean;

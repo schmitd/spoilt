@@ -119,6 +119,65 @@ describe("analysis preparation eligibility", () => {
     expect(updateWindow).not.toHaveBeenCalled();
   });
 
+  it("offers a non-downloading status check if Chrome stops answering", async () => {
+    await start();
+    model.availability.mockImplementationOnce(() => new Promise(() => undefined));
+    vi.useFakeTimers();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(button("text").textContent).toBe("Check status");
+    expect(button("image").disabled).toBe(false);
+    button("text").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state("text")).toContain("Model installed");
+    expect(model.create).not.toHaveBeenCalled();
+  });
+
+  it("recovers an install after a stall without another create or idle polling", async () => {
+    modelState.text = "downloadable";
+    await start();
+    vi.useFakeTimers();
+    model.create.mockImplementationOnce(() => new Promise(() => undefined));
+    button("text").click();
+    modelState.text = "downloading";
+    await vi.advanceTimersByTimeAsync(120_001);
+    expect(button("text").disabled).toBe(false);
+    expect(button("text").textContent).toContain("Check download");
+    expect(state("text")).toContain("Chrome is downloading");
+    const probes = model.availability.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(model.availability).toHaveBeenCalledTimes(probes);
+    modelState.text = "available";
+    localSet.mockClear();
+    button("text").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(button("text").textContent).toContain("Verify");
+    expect(state("text")).toContain("Model installed");
+    expect(state("text")).not.toContain("Ready:");
+    expect(localSet.mock.calls.filter(([v]) => NATIVE_RETRY_KEY in v)).toHaveLength(1);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(localSet.mock.calls.filter(([v]) => NATIVE_RETRY_KEY in v)).toHaveLength(1);
+    expect(model.create).toHaveBeenCalledOnce();
+    expect(updateWindow).not.toHaveBeenCalled();
+    button("text").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state("text")).toContain("Ready:");
+    expect(session.prompt).toHaveBeenCalledOnce();
+  });
+
+  it("resumes open pages once when a retained download finishes while away", async () => {
+    modelState.text = "downloading";
+    await start();
+    localSet.mockClear();
+    modelState.text = "available";
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(state("text")).toContain("Model installed"));
+    expect(localSet.mock.calls.filter(([v]) => NATIVE_RETRY_KEY in v)).toHaveLength(1);
+    expect(model.create).not.toHaveBeenCalled();
+    expect(updateWindow).not.toHaveBeenCalled();
+  });
+
   it("refreshes changed model availability on focus without downloading or changing focus", async () => {
     await start();
     button("text").focus();

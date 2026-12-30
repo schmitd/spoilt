@@ -108,17 +108,33 @@ function reply(target: Browser.runtime.Port, requestId: string, response: unknow
 }
 
 function availabilityMessage(availability: string) {
-  return availability === "available" ? "Model installed. A successful local check is required to verify analysis."
+  return availability === "available" ? "Model installed. Choose Verify to run a local check."
       : availability === "downloadable" ? "A download is required. Choose Prepare to consent to Chrome's model download and a local readiness check."
-      : availability === "downloading" ? "Chrome is downloading this model. You can retry preparation when it finishes."
+      : availability === "downloading" ? "Chrome is downloading this model. Check its status here or return to this window when it finishes."
+      : availability === "pending" ? "Chrome has not reported a status yet. Check again here. Keyword protection remains active."
       : availability === "disabled" ? "Enable on-device analysis in Manage boundaries to use this model."
       : "This model is unavailable in this Chrome profile. Keyword and description matching remain active.";
 }
 
 function updateButtons() {
   for (const kind of modelKinds) {
-    (document.querySelector(`#prepare-${kind}`) as HTMLButtonElement).disabled = preparing || !eligible.get(kind);
+    const button = document.querySelector<HTMLButtonElement>(`#prepare-${kind}`)!;
+    const value = observedAvailability.get(kind);
+    button.disabled = preparing || !eligible.get(kind);
+    button.textContent = value === "downloading" ? "Check download status" : value === "pending" ? "Check status"
+      : value === "available" ? `Verify ${kind} analysis` : `Prepare on-device ${kind} analysis`;
   }
+}
+
+// A slow capability probe must not leave both setup actions disabled indefinitely.
+async function checkAvailability(kind: "text" | "image") {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      engine.availability(kind),
+      new Promise<string>(resolve => { timer = setTimeout(() => resolve("pending"), 10_000); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 async function refreshAvailability(nextSettings?: Settings) {
@@ -137,17 +153,21 @@ async function refreshAvailability(nextSettings?: Settings) {
   }
   updateButtons();
   const availability = await Promise.all(modelKinds.map(async (kind) => ({
-    kind, value: allowed.get(kind) ? await engine.availability(kind) : "disabled",
+    kind, value: allowed.get(kind) ? await checkAvailability(kind) : "disabled",
   })));
-  if (closed || version !== refreshVersion) return;
+  if (closed || preparing || version !== refreshVersion) return;
+  let resume = false;
   for (const { kind, value } of availability) {
     const previous = observedAvailability.get(kind);
     observedAvailability.set(kind, value);
     eligible.set(kind, Boolean(allowed.get(kind)) && value !== "unavailable");
-    // A focus check must not replace download progress or an unchanged readiness result.
-    if (!preparing && value !== previous) document.querySelector(`#${kind}-state`)!.textContent = availabilityMessage(value);
+    if (value === "available" && (previous === "downloading" || previous === "pending")) resume = true;
+    if (value !== previous) document.querySelector(`#${kind}-state`)!.textContent = availabilityMessage(value);
   }
   updateButtons();
+  // Existing pages may have fallen back while Chrome installed the model.
+  // Reuse the ordinary scan path. Only the explicit button verifies readiness.
+  if (resume && settings.enabled) retryExistingPages();
 }
 
 function refreshOnFocus() { void refreshAvailability(); void identifyWindow(); }
@@ -211,6 +231,11 @@ async function minimizeAfterSuccess(kind: "text" | "image") {
 for (const kind of modelKinds) {
   document.querySelector(`#prepare-${kind}`)!.addEventListener("click", () => {
     if (preparing || !eligible.get(kind)) return;
+    const availability = observedAvailability.get(kind);
+    if (availability === "downloading" || availability === "pending") {
+      void refreshAvailability();
+      return;
+    }
     if (jobs.size) {
       document.querySelector(`#${kind}-state`)!.textContent = "A page is being analyzed. Retry preparation after that check finishes.";
       return;
@@ -221,8 +246,17 @@ for (const kind of modelKinds) {
     const state = document.querySelector(`#${kind}-state`)!;
     state.textContent = "Preparing and verifying locally…";
     // No awaited work before prepare: create retains the button's user activation.
-    void engine.prepare(kind, (progress) => { if (!closed && allowed.get(kind)) state.textContent = `Downloading: ${Math.round(progress * 100)}%.`; }).then(async (ready) => {
+    void engine.prepare(kind, (progress) => {
+      if (!closed && allowed.get(kind)) state.textContent = progress === 1
+        ? "Download complete. Chrome is finishing setup…"
+        : `Downloading: ${Math.floor(progress * 100)}%. Keep this window open.`;
+    }).then(async (ready) => {
       if (closed || !allowed.get(kind)) return;
+      if (ready === null) {
+        observedAvailability.set(kind, "pending");
+        state.textContent = "Chrome may still be installing the model. Check its status here. Keyword protection remains active.";
+        return;
+      }
       if (ready) retryExistingPages();
       if (ready) observedAvailability.set(kind, "available");
       state.textContent = ready ? "Ready: a local readiness prompt succeeded. Keep this window open while browsing."

@@ -245,6 +245,48 @@ describe("prepared page analysis", () => {
     await Promise.resolve();
     expect(article.querySelectorAll(".spoilt-redacted-text")).toHaveLength(1);
   });
+  it.each([
+    ['<a href="/one">An <b>example</b>term result</a>', '<a href="/two">Garden supplies</a>'],
+    ['<span role="link">An <b>example</b>term result</span>', '<span role="link">Garden supplies</span>'],
+  ])("keeps separate headlines independent inside one feed (%s)", async (hit, safe) => {
+    const settings = { ...DEFAULT_SETTINGS, useLocalAI: false, rules: [
+      { id: "topic", name: "Topic", description: "", keywords: ["exampleterm"], enabled: true },
+    ] };
+    const applier = new PreparedTextApplier(new Redactor(), settings, {
+      url: location.href, signature: "", createdAt: Date.now(), matches: [],
+    });
+    document.body.innerHTML = `<div>${hit}${safe}</div>`;
+    const feed = document.querySelector("div")!;
+    applier.start();
+    try {
+      expect(feed.firstElementChild!.querySelectorAll(".spoilt-redacted-text")).toHaveLength(3);
+      expect(feed.lastElementChild!.querySelector(".spoilt-redacted-text")).toBeNull();
+      feed.innerHTML = safe + hit;
+      await Promise.resolve();
+      expect(feed.firstElementChild!.querySelector(".spoilt-redacted-text")).toBeNull();
+      expect(feed.lastElementChild!.querySelectorAll(".spoilt-redacted-text")).toHaveLength(3);
+    } finally { applier.stop(); }
+  });
+  it("rechecks a single split headline when a second destination arrives", async () => {
+    const text = "The captain quietly survives the battle";
+    const applier = new PreparedTextApplier(new Redactor(), DEFAULT_SETTINGS, {
+      url: location.href, signature: "", createdAt: Date.now(),
+      matches: [{ text, match: { ruleId: "local-ai", ruleName: "Story", reason: "semantic" } }],
+    });
+    document.body.innerHTML = '<div><a href="/story">The captain <em>quietly survives</em> the battle</a></div>';
+    const feed = document.querySelector("div")!;
+    applier.start();
+    try {
+      expect(feed.querySelectorAll(".spoilt-redacted-text")).toHaveLength(3);
+      feed.insertAdjacentHTML("beforeend", '<a href="/garden">Garden supplies</a>');
+      await Promise.resolve();
+      expect(feed.firstElementChild!.querySelectorAll(".spoilt-redacted-text")).toHaveLength(3);
+      expect(feed.lastElementChild!.querySelector(".spoilt-redacted-text")).toBeNull();
+      feed.innerHTML = '<a href="/first">The captain quietly</a> <a href="/second">survives the battle</a>';
+      await Promise.resolve();
+      expect(feed.querySelector(".spoilt-redacted-text")).toBeNull();
+    } finally { applier.stop(); }
+  });
   it("reapplies exact full text after hydration splits it across inline nodes", async () => {
     const text = "The captain quietly survives the battle";
     const applier = new PreparedTextApplier(new Redactor(), DEFAULT_SETTINGS, {

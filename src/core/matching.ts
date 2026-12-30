@@ -1,4 +1,5 @@
 import type { BlockingRule, Match, Strictness } from "./types";
+import { DEFAULT_RULE } from "./settings";
 import { activeCriteriaRules } from "./rule-criteria";
 
 const FALLBACK_STOP_WORDS = new Set([
@@ -6,6 +7,15 @@ const FALLBACK_STOP_WORDS = new Set([
   "does", "dont", "from", "has", "hide", "include", "includes", "including", "into", "major",
   "not", "online", "other", "should", "show", "that", "the", "their", "them", "then", "there",
   "these", "thing", "this", "those", "through", "when", "where", "with", "what", "will",
+]);
+
+// These English starter terms often occur inside unrelated words (studies,
+// trending, skilled, bleak). Keep custom boundaries and other keywords literal.
+const PLOT_WORDS = new Map([
+  ["dies", /(?<!\p{Script=Latin})dies(?!\p{Script=Latin})/iu],
+  ["ending", /(?<!\p{Script=Latin})endings?(?!\p{Script=Latin})/iu],
+  ["killed", /(?<!\p{Script=Latin})killed(?!\p{Script=Latin})/iu],
+  ["leak", /(?<!\p{Script=Latin})leak(?:s|ed|ing)?(?!\p{Script=Latin})/iu],
 ]);
 
 export function keywordMatch(text: string, rules: BlockingRule[]): Match | null {
@@ -16,6 +26,9 @@ export function keywordMatch(text: string, rules: BlockingRule[]): Match | null 
     for (const keyword of rule.keywords) {
       const needle = normalizeComparableText(keyword);
       if (needle && source.includes(needle)) {
+        const word = rule.id === DEFAULT_RULE.id && PLOT_WORDS.get(needle);
+        // Keep camel-case tags such as #WhoDiesNext recognizable.
+        if (word && !word.test(text) && !word.test(text.replace(/(\p{Ll})(?=\p{Lu}\p{Ll})/gu, "$1 "))) continue;
         return { ruleId: rule.id, ruleName: rule.name, reason: `keyword: ${keyword}` };
       }
     }

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createHttpsFixture, fixtureTlsArg } from "./helpers/https-fixture.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import net from "node:net";
+import sharp from "sharp";
 import { chromium } from "@playwright/test";
 import { openMockNativeEngine } from "./helpers/mock-native-engine.mjs";
 
@@ -21,6 +22,7 @@ const context = await chromium.launchPersistentContext("", {
   headless: true,
   chromiumSandbox: true,
   args: [
+    fixtureTlsArg,
     `--disable-extensions-except=${extensionPath}`,
     `--load-extension=${extensionPath}`,
   ],
@@ -64,6 +66,15 @@ try {
   await verifyPreparedAnalysis(await context.newPage(), fixturePort, worker, extensionId);
   console.log("verify canvas vision pixels through the native bridge");
   await verifyCanvasVision(await context.newPage(), fixturePort, worker, extensionId);
+
+  console.log("verify popup scan, pause, resume, unsupported tab and legacy news setting");
+  await verifyPopupScan(context, extensionId, worker);
+
+  console.log("verify plot keyword precision in a changing feed");
+  await verifyPlotKeywords(context, worker);
+
+  console.log("verify rendered text masks with inherited fill, stroke and forced colors");
+  await verifyTextPaint(context, worker);
 
   console.log(`extension-smoke.mjs passed (${extensionId})`);
   console.log(`screenshots: ${artifactDir}`);
@@ -159,7 +170,7 @@ async function verifyCanvasVision(page, port, worker, extensionId) {
   });
   const engine = await openMockNativeEngine(page.context(), extensionId);
   await page.bringToFront();
-  await page.goto(`http://127.0.0.1:${port}/canvas/source`);
+  await page.goto(`https://127.0.0.1:${port}/canvas/source`);
   await page.waitForSelector(".spoilt-image-shell #vision-canvas", { state: "attached" });
   const inputs = await engine.evaluate(() => globalThis.__modelImageInputs);
   assert.equal(inputs.length, 1, "Canvas did not reach the native extension document exactly once");
@@ -193,7 +204,7 @@ async function verifyPreparedKeywords(page, port, worker, newTab = false) {
     };
     requestAnimationFrame(check);
   });
-  await page.goto(`http://127.0.0.1:${port}/keyword/source`);
+  await page.goto(`https://127.0.0.1:${port}/keyword/source`);
   await page.waitForTimeout(500);
   const link = page.locator(newTab ? "#target-new" : "#target");
   await link.hover();
@@ -204,7 +215,7 @@ async function verifyPreparedKeywords(page, port, worker, newTab = false) {
   const opened = newTab ? page.context().waitForEvent("page") : null;
   await link.click();
   const destination = opened ? await opened : page;
-  await destination.waitForURL(`http://127.0.0.1:${port}/keyword/target`);
+  await destination.waitForURL(`https://127.0.0.1:${port}/keyword/target`);
   await destination.waitForSelector("article h1 .spoilt-redacted-text");
   await destination.waitForSelector("picture img", { state: "attached" });
   await destination.waitForTimeout(200);
@@ -256,7 +267,7 @@ async function verifyPreparedAnalysis(page, port, worker, extensionId) {
   });
   const engine = await openMockNativeEngine(page.context(), extensionId, { rule: "Story events" });
   await page.bringToFront();
-  await page.goto(`http://127.0.0.1:${port}/prepared/source`);
+  await page.goto(`https://127.0.0.1:${port}/prepared/source`);
   await worker.evaluate(async () => {
     const data = await chrome.storage.sync.get("spoilt.settings");
     await chrome.storage.sync.set({ "spoilt.settings": { ...data["spoilt.settings"], prefetchLinks: true, useLocalAI: true } });
@@ -282,7 +293,7 @@ async function verifyPreparedAnalysis(page, port, worker, extensionId) {
   // Remove the inference host before navigation: the destination must use cache.
   await engine.close();
   await page.locator("#target").click();
-  await page.waitForURL(`http://127.0.0.1:${port}/prepared/target`);
+  await page.waitForURL(`https://127.0.0.1:${port}/prepared/target`);
   await page.waitForSelector("h1 .spoilt-redacted-text");
   await page.waitForSelector(".spoilt-image-shell img", { state: "attached" });
   await page.waitForTimeout(200);
@@ -304,7 +315,7 @@ async function verifyLinkPrefetch(page, port, worker) {
     } });
   }, { enabled, protection });
   await setPrefetch(false);
-  await page.goto(`http://127.0.0.1:${port}/prefetch/source`);
+  await page.goto(`https://127.0.0.1:${port}/prefetch/source`);
   await page.waitForTimeout(300);
   await page.locator("#article").hover();
   await page.waitForTimeout(250);
@@ -342,7 +353,7 @@ async function verifyLinkPrefetch(page, port, worker) {
   await page.waitForTimeout(250);
   assert.equal(prefetchRequests.get("/prefetch/disabled") || 0, 0, "Disabling protection stops prefetch");
   await page.locator("#article").click();
-  await page.waitForURL(`http://127.0.0.1:${port}/prefetch/article`);
+  await page.waitForURL(`https://127.0.0.1:${port}/prefetch/article`);
   assert.equal(await page.locator("h1").textContent(), "Prefetched article");
   assert.equal(prefetchRequests.get("/prefetch/article"), 1, "Navigation must reuse cached HTML without a second server request");
   await setPrefetch(true);
@@ -378,7 +389,7 @@ async function verifyRecoverableModelFailure(page, fixturePort, worker, extensio
 
   let engine = await openMockNativeEngine(page.context(), extensionId, { failCreate: true });
   await page.bringToFront();
-  await page.goto(`http://127.0.0.1:${fixturePort}/tests/test-page.html`);
+  await page.goto(`https://127.0.0.1:${fixturePort}/tests/test-page.html`);
 
   await worker.evaluate(async () => {
     const result = await chrome.storage.sync.get("spoilt.settings");
@@ -508,9 +519,135 @@ async function verifyPopup(page, extensionId) {
   await page.close();
 }
 
+// Keep the fixture active while exercising the packaged popup document. This
+// uses real tabs.query/sendMessage without simulating a toolbar permission grant.
+async function verifyPopupScan(context, extensionId, worker) {
+  await worker.evaluate(async () => {
+    await chrome.alarms.create("spoilt.memory.refresh", { delayInMinutes: 60 });
+    await chrome.storage.sync.set({ "spoilt.settings": {
+      enabled: true, useLocalAI: false, scanImages: false, memoryEnabled: true,
+      rules: [{ id: "manual", name: "Article", keywords: ["Open article"], description: "", enabled: true }],
+    } });
+    await chrome.storage.local.remove("spoilt.status");
+  });
+  await waitFor(() => worker.evaluate(async () => !await chrome.alarms.get("spoilt.memory.refresh")),
+    5000, "Legacy news refresh alarm is still scheduled");
+
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.getByRole("heading", { name: "Protection is active" }).waitFor();
+  assert.equal(await popup.getByText("Update recent knowledge").count(), 0);
+  const fixture = await context.newPage();
+  await fixture.goto(`https://127.0.0.1:${fixturePort}/keyword/source`);
+  await fixture.bringToFront();
+  const mask = fixture.locator("#target-new .spoilt-redacted-text");
+  await mask.waitFor();
+  assert.equal(await fixture.locator("#target .spoilt-redacted-text").count(), 0, "Label alone concealed safe text");
+
+  // A Playwright pointer click would activate the popup's own tab.
+  const scan = popup.getByRole("button", { name: "Check this page" });
+  const toggle = popup.getByRole("checkbox");
+  const click = async control => {
+    await waitFor(() => control.isEnabled(), 5000, "Popup stayed busy");
+    await control.evaluate(element => element.click());
+  };
+  await click(scan);
+  await popup.getByRole("heading", { name: "1 item concealed on this page" }).waitFor({ timeout: 5000 });
+  assert.equal(await popup.getByRole("alert").count(), 0);
+  await click(toggle);
+  await mask.waitFor({ state: "detached", timeout: 5000 });
+  await click(toggle);
+  await mask.waitFor({ timeout: 5000 });
+  await waitFor(() => scan.isEnabled(), 5000, "Resume scan did not finish");
+  assert.equal(await popup.getByRole("alert").count(), 0);
+
+  // Independent links can share a feed wrapper after client-side navigation.
+  await fixture.evaluate(() => {
+    history.pushState({}, "", "/keyword/feed");
+    document.body.innerHTML = '<div><a id="story" href="/one">Open <em>article</em> now</a><a id="safe" href="/two">Garden supplies</a></div>';
+  });
+  const story = fixture.locator("#story .spoilt-redacted-text");
+  const safe = fixture.locator("#safe .spoilt-redacted-text");
+  await waitFor(async () => await story.count() === 3, 5000, "Split headline was not fully concealed");
+  assert.equal(await safe.count(), 0, "An unrelated link inherited a sibling's mask");
+  await click(toggle);
+  await waitFor(async () => await story.count() === 0, 5000, "Pausing left headline fragments hidden");
+  await click(toggle);
+  await waitFor(async () => await story.count() === 3, 5000, "Resuming lost the split headline");
+  assert.equal(await safe.count(), 0, "Resuming masked an unrelated link");
+
+  await fixture.goto("about:blank");
+  await click(scan);
+  await popup.getByRole("alert").waitFor({ timeout: 5000 });
+  assert(await scan.isEnabled(), "Missing content script left the popup disabled");
+  await fixture.close();
+  await popup.close();
+}
+
+async function verifyPlotKeywords(context, worker) {
+  await worker.evaluate(() => chrome.storage.sync.set({
+    "spoilt.settings": { enabled: true, useLocalAI: false, scanImages: false },
+  }));
+  const page = await context.newPage();
+  await page.goto(`https://127.0.0.1:${fixturePort}/keyword/source`);
+  await page.evaluate(() => {
+    history.pushState({}, "", "/keyword/film");
+    document.body.innerHTML = `<div>
+      <a href="/course">Film studies</a><a href="/list">Trending comedies</a>
+      <a href="/crew">Skilled editors</a><a href="/season">A bleak winter</a>
+      <a href="/plot">Who <em>dies</em> in the final act?</a></div>`;
+  });
+  const masks = page.locator("a .spoilt-redacted-text");
+  await waitFor(async () => await page.locator('a[href="/plot"] .spoilt-redacted-text').count() === 3,
+    5000, "The split plot headline was not fully concealed");
+  assert.equal(await masks.count(), 3, "An ordinary headline inherited a plot mask");
+  await page.locator('a[href="/list"]').evaluate(a => { a.textContent = "Trending: alternate endings"; });
+  await page.locator('a[href="/list"] .spoilt-redacted-text').waitFor({ timeout: 5000 });
+  assert.equal(await masks.count(), 4, "The updated feed lost a match or concealed unrelated text");
+  await page.close();
+}
+
+// A transparent computed color alone does not prove that the browser hid the
+// glyphs. Compare the interior contrast with a readable control on this page.
+async function interiorContrast(locator) {
+  const image = sharp(await locator.screenshot());
+  const { width, height } = await image.metadata();
+  const pixels = await image.extract({ left: 5, top: 5, width: width - 10, height: height - 10 })
+    .removeAlpha().greyscale().raw().toBuffer();
+  return Math.max(...pixels) - Math.min(...pixels);
+}
+
+async function verifyTextPaint(context, worker) {
+  const page = await context.newPage();
+  await page.goto(`https://127.0.0.1:${fixturePort}/keyword/source`);
+  await page.evaluate(() => {
+    document.body.innerHTML = `<main style="font:24px monospace">
+      <p><span id="safe">Film studies</span></p>
+      <p id="plot">Alternate endings</p>
+    </main>`;
+  });
+  for (const style of ["whiteout", "marker"]) {
+    await worker.evaluate(redactionStyle => chrome.storage.sync.set({
+      "spoilt.settings": { enabled: true, useLocalAI: false, scanImages: false, redactionStyle },
+    }), style);
+    const mask = page.locator(`#plot .spoilt-redacted-text[data-spoilt-style="${style}"]`);
+    await mask.waitFor({ timeout: 5000 });
+    await page.locator("#plot").evaluate((p, ink) => {
+      p.style.webkitTextFillColor = ink;
+      p.style.webkitTextStroke = `1px ${ink}`;
+    }, style === "whiteout" ? "black" : "white");
+    for (const forcedColors of ["none", "active"]) {
+      await page.emulateMedia({ forcedColors });
+      assert(await interiorContrast(page.locator("#safe")) > 100, "Safe text lost contrast");
+      assert(await interiorContrast(mask) < 50, `${style} exposed letters with forced colors ${forcedColors}`);
+    }
+  }
+  await page.close();
+}
+
 async function verifyContentScript(page, fixturePort, worker) {
   const errors = collectErrors(page);
-  await page.goto(`http://127.0.0.1:${fixturePort}/tests/test-page.html`);
+  await page.goto(`https://127.0.0.1:${fixturePort}/tests/test-page.html`);
   try {
     await waitForPage(page, () => document.querySelectorAll(".spoilt-redacted-text").length >= 2, 10_000);
   } catch (error) {
@@ -606,7 +743,7 @@ function withTimeout(promise, timeout, message) {
 }
 
 function createFixtureServer(basePath) {
-  return createServer(async (request, response) => {
+  return createHttpsFixture(async (request, response) => {
     try {
       const pathname = new URL(request.url || "/", "http://localhost").pathname;
       if (pathname === "/canvas/source") {
@@ -629,7 +766,7 @@ function createFixtureServer(basePath) {
         response.setHeader("Cache-Control", "private, max-age=600");
         response.end(pathname === "/keyword/source"
           ? '<!doctype html><a id="target" href="/keyword/target">Article</a><a id="target-new" href="/keyword/target" target="_blank" rel="noopener noreferrer">Open article in a new tab</a>'
-          : `<!doctype html><nav>${Array.from({length: 100}, (_, i) => `<a>Menu entry ${i}</a>`).join("")}</nav><article><h1>exampleterm article headline</h1><picture><source srcset="http://localhost:${fixturePort}/keyword/topic-image.png?width=800 800w"><img src="http://localhost:${fixturePort}/keyword/topic-image.png?width=640" alt="exampleterm photo" width="64" height="64"></picture></article><div id="noise"></div>`);
+          : `<!doctype html><nav>${Array.from({length: 100}, (_, i) => `<a>Menu entry ${i}</a>`).join("")}</nav><article><h1>exampleterm article headline</h1><picture><source srcset="https://localhost:${fixturePort}/keyword/topic-image.png?width=800 800w"><img src="https://localhost:${fixturePort}/keyword/topic-image.png?width=640" alt="exampleterm photo" width="64" height="64"></picture></article><div id="noise"></div>`);
         return;
       }
       if (pathname === "/prepared/image.png") {

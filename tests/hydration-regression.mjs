@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createHttpsFixture, fixtureTlsArg } from "./helpers/https-fixture.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium } from "@playwright/test";
@@ -12,7 +12,7 @@ await mkdir(artifacts, { recursive: true });
 const spoiler = "The captain quietly survives the battle";
 const reports = [];
 const samplesByCase = {};
-const server = createServer((request, response) => {
+const server = createHttpsFixture((request, response) => {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.setHeader("Cache-Control", "private, max-age=600");
   response.end(request.url === "/source"
@@ -20,10 +20,10 @@ const server = createServer((request, response) => {
     : `<!doctype html><main><h1 data-probe>${spoiler}</h1><p id="safe">Ordinary safe content</p></main>`);
 });
 await new Promise(resolveReady => server.listen(0, "127.0.0.1", resolveReady));
-const origin = `http://127.0.0.1:${server.address().port}`;
+const origin = `https://127.0.0.1:${server.address().port}`;
 const context = await chromium.launchPersistentContext("", {
   channel: "chromium", headless: true, chromiumSandbox: true,
-  args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
+  args: [fixtureTlsArg, `--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
 });
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");

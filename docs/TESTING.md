@@ -2,6 +2,12 @@
 
 Spoilt uses three release gates.
 
+Browser and hydration suites that verify successful prefetch use only a synthetic
+HTTPS server bound to loopback. The disposable Chromium process trusts just the
+public test certificate's pinned key; no user/browser trust store is modified.
+The committed test-only private key is deliberately public and unsuitable for
+anything beyond this fixture. HTTP destinations remain rejected by the product.
+
 ## Unit and Component Tests
 
 ```bash
@@ -30,6 +36,11 @@ The Playwright harness:
 - launches the production build as an unpacked extension in a persistent Chromium context;
 - discovers the generated extension ID from the service worker;
 - verifies popup and options content in the real extension origin;
+- activates **Check this page** and the protection switch in the packaged popup
+  document while a synthetic HTTPS tab is active, then checks the missing-receiver
+  alert on a blank tab. This exercises real tab messaging without opening Chrome's
+  toolbar UI. A physical toolbar check is still required;
+- verifies a synced legacy news preference cannot keep a refresh alarm or show the refresh button;
 - checks desktop and narrow layouts for horizontal overflow;
 - confirms the content script conceals deterministic and late-injected spoilers;
 - verifies image concealment;

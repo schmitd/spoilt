@@ -21,7 +21,7 @@ const MAX_INLINE_NODES = 64;
 interface ApplyJob { root: Node; nodes: Generator<Node> }
 
 export function analysisSignature(settings: Settings, memory: SpoilerMemory): string {
-  return JSON.stringify({ criteriaVersion: 2, rules: criteriaSettings(settings).rules, strictness: settings.strictness,
+  return JSON.stringify({ criteriaVersion: 3, rules: criteriaSettings(settings).rules, strictness: settings.strictness,
     memory: matchingMemorySignature(memory, settings.rules), enabled: settings.enabled, text: settings.scanText, images: settings.scanImages,
     ai: settings.useLocalAI, vision: settings.useVision });
 }
@@ -118,6 +118,8 @@ export async function precomputePage(url: string, html: string, settings: Settin
 }
 
 async function collectPrefetchedImages(html: string, pageUrl: string, signal: AbortSignal): Promise<Array<{ candidate: { element: Element; metadataText: string }; blob: Blob }>> {
+  const origin = new URL(pageUrl);
+  if (origin.protocol !== "https:") return [];
   const template = document.createElement("template");
   template.innerHTML = html;
   const inputs: Array<{ candidate: { element: Element; metadataText: string }; blob: Blob }> = [];
@@ -130,7 +132,7 @@ async function collectPrefetchedImages(html: string, pageUrl: string, signal: Ab
     if (image.hasAttribute("srcset") || image.closest('picture,[hidden],[aria-hidden="true"]')) continue;
     let source: URL;
     try { source = new URL(image.getAttribute("src") || "", pageUrl); } catch { continue; }
-    if (source.origin !== new URL(pageUrl).origin || source.search || !/^https?:$/.test(source.protocol) || seen.has(source.href)) continue;
+    if (source.protocol !== "https:" || source.origin !== origin.origin || source.username || source.password || source.search || seen.has(source.href)) continue;
     seen.add(source.href);
     attempts += 1;
     try {
@@ -236,7 +238,7 @@ export class PreparedTextApplier {
       if (this.#enqueue(roots)) this.#drain();
     });
     this.#observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ["src", "srcset", "data-src", "data-srcset", "alt", "title", "poster", "hidden", "aria-hidden", "contenteditable", "class", "style"] });
+      attributeFilter: ["src", "srcset", "data-src", "data-srcset", "alt", "title", "poster", "hidden", "aria-hidden", "contenteditable", "role", "class", "style"] });
     this.apply();
   }
 
@@ -405,11 +407,17 @@ export class PreparedTextApplier {
     const nodes: Text[] = [];
     let visited = 0;
     let characters = 0;
+    let links = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       // Our wrappers must not make the same inline group exceed its original
       // structural budget and repeatedly restore/reapply itself.
       if (!(node instanceof Element && node.classList.contains(MASKED_TEXT_CLASS)) && ++visited > MAX_INLINE_NODES) return null;
-      if (node instanceof Element && node.matches(EXCLUDED_INLINE_CONTENT)) return null;
+      if (node instanceof Element) {
+        if (node.matches(EXCLUDED_INLINE_CONTENT)) return null;
+        // A headline can contain inline formatting or a link. With multiple links,
+        // let traversal check each headline separately instead of masking the feed.
+        if ((node.localName === "a" || node.getAttribute("role") === "link") && ++links > 1) return null;
+      }
       if (node.nodeType === Node.TEXT_NODE) {
         characters += (node as Text).data.length;
         if (characters > 8000) return null;

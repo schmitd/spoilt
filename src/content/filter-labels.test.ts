@@ -1,3 +1,7 @@
+/**
+ * @vitest-environment jsdom
+ * @vitest-environment-options { "url": "https://fixture.example.test/" }
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../core/settings";
 import { normalizeMemory } from "../core/memory";
@@ -192,6 +196,7 @@ describe("filter labels in the content runtime", () => {
     intent({ isTrusted: true, target: document.querySelector("#next") } as unknown as Event);
     await vi.advanceTimersByTimeAsync(121);
     expect(fetchPage).toHaveBeenCalledOnce();
+    expect(fetchPage).toHaveBeenCalledWith("https://fixture.example.test/prefetch-after-revert", expect.objectContaining({ redirect: "error" }));
     expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "savePrefetchAnalysis" }));
   });
 });

@@ -9,6 +9,9 @@ import { loadSettings, updateStatus } from "../platform/storage";
 import { loadMemory } from "./memory-service";
 
 type Kind = "text" | "image";
+const DOWNLOAD_STALL_MS = 120_000;
+const MAX_DOWNLOAD_MS = 10 * 60_000;
+const VERIFICATION_MS = 60_000;
 export interface NativeAiDiagnostic {
   kind: Kind | "capabilities";
   phase: "queue" | "settings" | "availability" | "memory" | "session" | "clone" | "inference" | "total";
@@ -231,26 +234,38 @@ export class NativeAiEngine {
   }
 
   // Invoke directly in the click handler: create must retain that user activation.
-  async prepare(kind: Kind, onProgress: (progress: number) => void): Promise<boolean> {
+  // A null result stops waiting without claiming that Chrome failed to install.
+  async prepare(kind: Kind, onProgress: (progress: number) => void): Promise<boolean | null> {
     if (this.#closed || this.#preparing || typeof LanguageModel === "undefined") return false;
     this.#preparing = true;
     this.#clearBaselines();
     const controller = new AbortController();
     this.#prepareController = controller;
-    const timer = setTimeout(() => controller.abort(), 120_000);
+    let stalled = false;
+    let lastProgress = 0;
+    const stopWaiting = () => { stalled = true; controller.abort(); };
+    const deadline = setTimeout(stopWaiting, MAX_DOWNLOAD_MS);
+    let timer = setTimeout(stopWaiting, DOWNLOAD_STALL_MS);
     let session: LanguageModelSession | null = null;
     try {
       const creating = createWithAbort({ ...sessionOptions(kind), monitor(monitor) {
         monitor.addEventListener("downloadprogress", ({ loaded }) => {
-          if (!Number.isFinite(loaded)) return;
+          if (controller.signal.aborted || session || !Number.isFinite(loaded)) return;
           const progress = Math.max(0, Math.min(1, loaded));
+          if (progress <= lastProgress) return;
+          lastProgress = progress;
+          clearTimeout(timer);
+          timer = setTimeout(stopWaiting, DOWNLOAD_STALL_MS);
           onProgress(progress);
-          void updateStatus({ [kind === "text" ? "aiText" : "aiVision"]: "downloading", aiDownload: progress });
+          void updateStatus({ [kind === "text" ? "aiText" : "aiVision"]: "downloading", aiDownload: progress }).catch(() => undefined);
         });
       } }, controller.signal);
       const recording = updateStatus({ [kind === "text" ? "aiText" : "aiVision"]: "checking", aiReason: "Preparing and verifying on-device analysis after your request.", lastError: "" }).catch(() => undefined);
       // Acquire ownership before awaiting unrelated storage, so every created session is destroyed.
       session = await creating;
+      clearTimeout(deadline);
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), VERIFICATION_MS);
       await abortable(recording, controller.signal);
       const content = [{ type: "text", value: 'Return only {"ready":true}.' }, ...(kind === "image" ? [{ type: "image", value: readinessImage() }] : [])];
       const result = await abortable(session.prompt([{ role: "user", content }], {
@@ -260,10 +275,16 @@ export class NativeAiEngine {
       await abortable(updateStatus({ [kind === "text" ? "aiText" : "aiVision"]: "available", aiDownload: undefined, aiReason: "On-device analysis passed a local readiness check. Keep the analysis window open while browsing.", lastError: "" }), controller.signal);
       return true;
     } catch {
+      if (stalled) {
+        void updateStatus({ [kind === "text" ? "aiText" : "aiVision"]: "unknown", aiDownload: undefined,
+          aiReason: "Chrome may still be installing the model. Check its status in the analysis window.", lastError: "" }).catch(() => undefined);
+        return null;
+      }
       const reporting = updateStatus({ [kind === "text" ? "aiText" : "aiVision"]: kind === "text" ? "unavailable" : "metadata fallback", aiDownload: undefined, aiReason: "Chrome could not prepare and verify this model. Check Chrome's supported hardware, available storage, and model availability. Keyword protection remains active.", lastError: "" }).catch(() => undefined);
       await abortable(reporting, controller.signal).catch(() => undefined);
       return false;
     } finally {
+      clearTimeout(deadline);
       clearTimeout(timer);
       controller.abort();
       destroy(session);

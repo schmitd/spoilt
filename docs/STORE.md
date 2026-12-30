@@ -30,11 +30,11 @@ download of several gigabytes after you choose Prepare. Model availability and
 performance depend on Chrome, the device and the profile. Keyword and description
 matching remain available when native analysis is unavailable.
 
-Recent spoiler knowledge retrieves public headlines from Google News using your
-boundary descriptions and keywords. It is enabled by default and can be turned
-off in settings. Browsed page content is excluded from those queries. Optional
-link prefetching is off by default; enabling it can request a linked page before
-you click.
+Public-news lookups are paused in this release, including for existing profiles.
+Spoilt does not send your boundary descriptions or keywords to Google News.
+Optional link prefetching is off by default; enabling it can request an eligible
+same-origin HTTPS page before you click. Extension-initiated remote image
+retrieval uses HTTPS only and does not follow redirects.
 
 Spoilt has no developer-operated backend and does not sell user data. Page
 analysis stays in the browser. Chrome may sync boundary settings through your
@@ -57,19 +57,15 @@ Permission justifications:
 
 | Permission | Justification |
 | --- | --- |
-| `storage` | Save configured boundaries and preferences in Chrome sync storage; keep operational status, optional recent knowledge and bounded positive decisions in local/session storage. |
-| `activeTab` | Let a user action in the popup request an immediate check of the current page. |
-| `alarms` | Schedule recent-knowledge refreshes when that feature is enabled and removal of expired prepared decisions. |
-| `<all_urls>` | Apply the same configured protection to ordinary websites the user visits. Read page text/image metadata, retrieve selected image pixels for local analysis, request optional Google News RSS, and support explicitly enabled link prefetching. Restricted Chrome pages remain outside content-script access. |
+| `storage` | Save configured boundaries and preferences in Chrome sync storage; keep operational status, historical local references from older versions, and bounded positive decisions in local/session storage. |
+| `alarms` | Expire short-lived prefetch and live-decision records. |
+| `<all_urls>` | Apply the same configured protection to ordinary websites the user visits. Read page text/image metadata, retrieve selected image pixels for local analysis, and support explicitly enabled link prefetching. Restricted Chrome pages remain outside content-script access. |
 
-Pre-submission permission review: `activeTab` overlaps the existing host access.
-The current manual-check path queries a tab ID and messages an already-injected
-content script; those calls alone do not require `activeTab`. Assess removing the
-redundant request before certifying minimum permissions. This worksheet records
-the currently declared manifest rather than claiming every request is necessary.
+The popup requests a check of the focused page by messaging the already-injected
+content script by tab ID. No temporary host permission is requested for this
+manual check.
 
-Remote code: **No**. Executable JavaScript and styles are packaged. Fetched RSS,
-images and HTML are data, and fetched HTML is not executed. Chrome-managed local
+Remote code: **No**. Executable JavaScript and styles are packaged. Fetched images and HTML are data, and fetched HTML is not executed. Chrome-managed local
 model weights are not remote hosted executable code under Chrome's AI guidance.
 
 Disclose local processing as well as external requests. The implementation handles
@@ -108,8 +104,8 @@ extension. Device/profile eligibility still applies to Chrome's model.
 
 ## Submission and publication evidence
 
-- Run `npm run test:release` and record the final source commit, ZIP hash, 340
-  unit/component tests (or the current total), manifest test, browser suites and
+- Run `npm run test:release` and record the final source commit, ZIP hash, the
+  current unit/component test count, manifest test, browser suites and
   audit result. Run the separate native acceptance where available.
 - Provide the 128px PNG icon and 1–5 accurate 1280x800 screenshots of the final
   build. Promotional tiles are optional. Never use private browsing screenshots.
@@ -126,8 +122,9 @@ extension. Device/profile eligibility still applies to Chrome's model.
   release gate if the dashboard already contains this version.
 - Enter only publisher-approved contact details and its declared Trader or
   Non-Trader status. Do not infer that declaration from its name or free pricing.
-- Review the listing, data practices and distribution. Submit the exact verified
-  ZIP only after acceptance and account requirements are satisfied. Record the
+- Review the listing, data practices and distribution. Keep automatic publication off
+  for review-only submission. Submit the exact verified ZIP only after acceptance
+  and account requirements are satisfied. Record the
   item ID, uploaded version/hash, submission status and review receipt.
 - Submission for review and public release are separate states. Verify the live
   item URL and published version before reporting it as launched.
