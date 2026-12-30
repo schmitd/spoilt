@@ -562,6 +562,72 @@ describe("filter names are display metadata", () => {
 });
 
 describe("explicit model preparation", () => {
+  function pendingDownload() {
+    vi.useFakeTimers();
+    const { model, session } = mockModel("downloadable", '{"ready":true}');
+    let progress!: (event: { loaded: number }) => void;
+    let complete!: (session: LanguageModelSession) => void;
+    const create = vi.fn((options: LanguageModelCreateOptions) => {
+      options.monitor?.({ addEventListener: (_, listener) => { progress = listener; } });
+      return new Promise<LanguageModelSession>(resolve => { complete = resolve; });
+    });
+    vi.stubGlobal("LanguageModel", { ...model, create });
+    const engine = new NativeAiEngine();
+    const onProgress = vi.fn();
+    const work = engine.prepare("text", onProgress);
+    return { engine, work, create, session, onProgress, advance: (loaded: number) => progress({ loaded }),
+      finish: () => complete(session) };
+  }
+
+  it("keeps a progressing install alive beyond two minutes and verifies the original session", async () => {
+    const d = pendingDownload();
+    await vi.advanceTimersByTimeAsync(94_367);
+    d.advance(0.9);
+    await vi.advanceTimersByTimeAsync(55_000);
+    d.advance(1);
+    d.finish();
+    expect(await d.work).toBe(true);
+    expect(d.create).toHaveBeenCalledOnce();
+    expect(d.session.prompt).toHaveBeenCalledOnce();
+    expect(d.session.destroy).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds stalled installs and ignores repeated, regressing and late progress", async () => {
+    const d = pendingDownload();
+    d.advance(0.5);
+    await vi.advanceTimersByTimeAsync(100_000);
+    d.advance(0.5); d.advance(0.1); d.advance(NaN);
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(await d.work).toBeNull();
+    d.advance(1); d.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.onProgress).toHaveBeenCalledOnce();
+    expect(d.session.destroy).toHaveBeenCalledOnce();
+    expect(d.session.prompt).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("limits even a continuously advancing install", async () => {
+    const d = pendingDownload();
+    for (let i = 1; i <= 10; i++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      d.advance(i / 20);
+    }
+    expect(await d.work).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds verification independently and never calls a stalled prompt ready", async () => {
+    const d = pendingDownload();
+    d.session.prompt.mockImplementation(() => new Promise(() => undefined));
+    d.finish();
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(await d.work).toBe(false);
+    expect(d.session.destroy).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("releases a prepared session on close even if the initial status write stalls", async () => {
     const { session } = mockModel("downloadable", '{"ready":true}');
     updateStatus.mockImplementationOnce(() => new Promise(() => undefined));
